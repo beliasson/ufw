@@ -10,17 +10,18 @@
             generate-type-macros
             tabular-macros))
 
-(define (make-frontend-name variant short-type user-pointer?)
+(define (make-frontend-name variant short-type user-pointer? field?)
   (define (frontend-name)
     (stringify (match variant
                  ((f b) f)
                  (_ variant))))
   (string-append "REG"
+                 (if field? "f" "")
                  (if user-pointer? "x_" "_")
                  (string-upcase short-type)
                  (if variant (string-upcase (frontend-name)) "")))
 
-(define (make-backend-name variant user-pointer?)
+(define (make-backend-name variant user-pointer? field?)
   (define (backend-name)
     (stringify (match variant
                  ((f b) b)
@@ -29,25 +30,27 @@
                  (if variant (string-upcase (backend-name)) "")
                  (if variant "_" "")
                  "REGISTER"
+                 (if field? "f" "")
                  (if user-pointer? "x" "")))
 
-(define (make-arg-list variant short-type long-type user-pointer? args)
+(define (make-arg-list variant short-type long-type user-pointer? field? args)
   (let* ((args* (stringify args))
          (long-type* (string-append "REG_TYPE_" (string-upcase long-type)))
          (user-arg (if user-pointer? (! U) '()))
-         (frontend-args (append (! I A) args* (! D) user-arg))
+         (field-arg (if field? (! S F) '()))
+         (frontend-args (append (! I A) args* (! D) field-arg user-arg))
          (backend-args (append (! I A)
                                (list long-type* short-type)
-                               (! D) args* user-arg)))
+                               (! D) args* field-arg user-arg)))
     (list user-pointer?
-          (string-append (make-frontend-name variant short-type user-pointer?)
+          (string-append (make-frontend-name variant short-type user-pointer? field?)
                          "(" (comma-list frontend-args) ")")
-          (string-append (make-backend-name variant user-pointer?)
+          (string-append (make-backend-name variant user-pointer? field?)
                          "(" (comma-list backend-args) ")"))))
 
 (define (make-generator . args)
-  (lambda (v s l u)
-    (make-arg-list v s l u args)))
+  (lambda (v s l u f)
+    (make-arg-list v s l u f args)))
 
 (define-syntax-rule (← arg ...)
   (make-generator 'arg ...))
@@ -64,20 +67,27 @@
                      ts)))
 
 (define (generate-type-macros variants type)
-  (define (call-handler h name t)
-    (list (h name (car t) (cdr t) #f)
-          (h name (car t) (cdr t) #t)))
+  (define prefixes '((#f #f) (#t #f) (#f #t) (#t #t)))
   (match type
     ((('mnemonics . m) ('widths . w))
-     (concatenate
-      (map (lambda (type)
-             (concatenate
-              (map (lambda (variant)
-                     (match variant
-                       ((name handler)
-                        (call-handler handler name type))))
-                   variants)))
-           (generate-types m w))))))
+     (let ((types (generate-types m w)))
+       (concatenate
+        (map (lambda (type rest)
+               (append
+                (concatenate
+                 (map (lambda (prefix)
+                        (map (lambda (variant)
+                               (match variant
+                                 ((name handler)
+                                  (match prefix
+                                    ((user? field?)
+                                     (handler name (car type) (cdr type)
+                                              user? field?))))))
+                             variants))
+                      prefixes))
+                (if (null? rest) '() '(newline))))
+             types
+             (append (cdr types) '(()))))))))
 
 (define (print-tabular-macro longest modify spec)
   (match spec
@@ -87,5 +97,8 @@
 (define* (tabular-macros code longest #:key
                          (predicate (λ _ #t))
                          (modify-width (λ (e n) n)))
-  (for-each (lambda (spec) (print-tabular-macro longest modify-width spec))
-            (filter predicate code)))
+  (for-each (lambda (spec)
+              (if (eq? spec 'newline)
+                  (newline)
+                  (print-tabular-macro longest modify-width spec)))
+            (filter (lambda (s) (or (eq? s 'newline) (predicate s))) code)))
