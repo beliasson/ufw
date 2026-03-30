@@ -38,7 +38,7 @@ void register_init_print(void *fh, const char *prefix, RegisterInit result);
 char *register_accesscode_to_string(RegisterAccessCode code);
 char *register_initcode_to_string(RegisterInitCode code);
 char *register_registertype_to_string(RegisterType type);
-char *register_validatortype_to_string(RegisterValidatorType type);
+char *register_validatortype_to_string(RegisterFlags type);
 
 typedef void (*fprintf_like)(void*, const char*, ...);
 void register_set_printer(fprintf_like p);

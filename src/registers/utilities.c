@@ -142,25 +142,25 @@ register_validator_print(void *h, const RegisterEntry *e)
     value.type = e->type;
 
     switch (reg_entry_get_validator_type(e)) {
-    case REGV_TYPE_TRIVIAL:
+    case REG_FLAG_VAL_TRIVIAL:
         r_fprintf(h, "<trivial>");
         break;
-    case REGV_TYPE_FAIL:
+    case REG_FLAG_VAL_FAIL:
         r_fprintf(h, "<fail>");
         break;
-    case REGV_TYPE_MIN:
+    case REG_FLAG_VAL_MIN:
         r_fprintf(h, "<min: ");
         value.value = reg_entry_get_min(e);
         register_value_print(h, &value);
         r_fprintf(h, ">");
         break;
-    case REGV_TYPE_MAX:
+    case REG_FLAG_VAL_MAX:
         r_fprintf(h, "<max: ");
         value.value = reg_entry_get_max(e);
         register_value_print(h, &value);
         r_fprintf(h, ">");
         break;
-    case REGV_TYPE_RANGE:
+    case REG_FLAG_VAL_RANGE:
         r_fprintf(h, "<range: ");
         value.value = reg_entry_get_min(e);
         register_value_print(h, &value);
@@ -169,7 +169,7 @@ register_validator_print(void *h, const RegisterEntry *e)
         register_value_print(h, &value);
         r_fprintf(h, ">");
         break;
-    case REGV_TYPE_CALLBACK:
+    case REG_FLAG_VAL_CALLBACK:
         r_fprintf(h, "<callback>");
         break;
     default:
@@ -344,15 +344,15 @@ register_registertype_to_string(RegisterType type)
 }
 
 char *
-register_validatortype_to_string(RegisterValidatorType type)
+register_validatortype_to_string(RegisterFlags type)
 {
     switch (type) {
-    case REGV_TYPE_TRIVIAL:  return "REGV_TYPE_TRIVIAL";
-    case REGV_TYPE_FAIL:     return "REGV_TYPE_FAIL";
-    case REGV_TYPE_MIN:      return "REGV_TYPE_MIN";
-    case REGV_TYPE_MAX:      return "REGV_TYPE_MAX";
-    case REGV_TYPE_RANGE:    return "REGV_TYPE_RANGE";
-    case REGV_TYPE_CALLBACK: return "REGV_TYPE_CALLBACK";
+    case REG_FLAG_VAL_TRIVIAL:  return "REG_FLAG_VAL_TRIVIAL";
+    case REG_FLAG_VAL_FAIL:     return "REG_FLAG_VAL_FAIL";
+    case REG_FLAG_VAL_MIN:      return "REG_FLAG_VAL_MIN";
+    case REG_FLAG_VAL_MAX:      return "REG_FLAG_VAL_MAX";
+    case REG_FLAG_VAL_RANGE:    return "REG_FLAG_VAL_RANGE";
+    case REG_FLAG_VAL_CALLBACK: return "REG_FLAG_VAL_CALLBACK";
     default:                 return "<INVALID-VALIDATOR-TYPE>";
     }
 }

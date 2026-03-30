@@ -473,19 +473,19 @@ rv_validate(RegisterTable *t, RegisterEntry *e, const RegisterValue v)
     }
 
     switch (reg_entry_get_validator_type(e)) {
-    case REGV_TYPE_TRIVIAL:
+    case REG_FLAG_VAL_TRIVIAL:
         return true;
-    case REGV_TYPE_FAIL:
+    case REG_FLAG_VAL_FAIL:
         /* This allows for the default value to be applied at initialisation
          * time, but no further writes afterwards. */
         return BIT_ISSET(t->flags, REG_TF_DURING_INIT);
-    case REGV_TYPE_MIN:
+    case REG_FLAG_VAL_MIN:
         return rv_check_min(e, v);
-    case REGV_TYPE_MAX:
+    case REG_FLAG_VAL_MAX:
         return rv_check_max(e, v);
-    case REGV_TYPE_RANGE:
+    case REG_FLAG_VAL_RANGE:
         return rv_check_range(e, v);
-    case REGV_TYPE_CALLBACK:
+    case REG_FLAG_VAL_CALLBACK:
         return rv_check_cb(e, v);
     default:
         return false;
@@ -1001,6 +1001,15 @@ register_init(RegisterTable *t) /* NOLINT */
     BIT_SET(t->flags, REG_TF_INITIALISED);
     for (RegisterHandle i = 0UL; i < t->entries; ++i) {
         RegisterEntry *e = &t->entry[i];
+
+        /* Validate reg_data is present for all real entries */
+        if (e->reg_data == NULL) {
+            rv.code = REG_INIT_TABLE_INVALID;
+            rv.pos.entry = i;
+            BIT_CLEAR(t->flags, REG_TF_INITIALISED | REG_TF_DURING_INIT);
+            return rv;
+        }
+
         /* Link into register table memory */
         bool success = reg_entry_is_in_memory(t, e);
         if (success == false) {
@@ -1010,6 +1019,18 @@ register_init(RegisterTable *t) /* NOLINT */
             return rv;
         }
         e->area = &t->area[ra_find_area_by_addr(t, e->address)];
+
+        /* Validate field_offset is within area bounds */
+        if (e->type_flags & REG_FLAG_FIELD_OFFSET) {
+            uint16_t fo = reg_entry_get_field_offset(e);
+            RegisterOffset reg_bytes = rds_size[e->type] * sizeof(RegisterAtom);
+            if (fo + reg_bytes > e->area->size * sizeof(RegisterAtom)) {
+                rv.code = REG_INIT_ENTRY_IN_MEMORY_HOLE;
+                rv.pos.entry = i;
+                BIT_CLEAR(t->flags, REG_TF_INITIALISED | REG_TF_DURING_INIT);
+                return rv;
+            }
+        }
 
         if (need_to_load_default(e)) {
             RegisterAccess access;
@@ -1094,7 +1115,7 @@ register_user_init(RegisterTable *t, registerCallback f)
     }
 
     for (RegisterHandle i = 0UL; i < t->entries; ++i) {
-        const int code = f(t, i, t->entry[i].user);
+        const int code = f(t, i, reg_entry_get_user(&t->entry[i]));
         if (code < 0) {
             rv.code = REG_ACCESS_FAILURE;
             rv.address = t->entry[i].address;

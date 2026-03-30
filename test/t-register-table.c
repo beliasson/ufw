@@ -226,7 +226,7 @@ t_entry_init_checks(void)
     cmp_code(success.code, ==, REG_INIT_SUCCESS,
              "Entry completely in memory succeeds");
     static const uint32_t min_reg_data[] = { 0x2342u, 0x3000u };
-    r_with_hole.entry[1].type_flags = REGV_TYPE_MIN;
+    r_with_hole.entry[1].type_flags = REG_FLAG_VAL_MIN;
     r_with_hole.entry[1].reg_data = min_reg_data;
     success = register_init(&r_with_hole);
     cmp_code(success.code, ==, REG_INIT_ENTRY_INVALID_DEFAULT,
@@ -1002,10 +1002,10 @@ t_reg_entry_pointer(void)
 
     RegisterInit success = register_init(&t);
     cmp_code(success.code, ==, REG_INIT_SUCCESS, "reg-entry-pointer: t initialises");
-    struct t_ep0 *p = t.entry[0].user;
+    struct t_ep0 *p = reg_entry_get_user(&t.entry[0]);
     ok(p->a == 23u,  "reg[0].user->a is initialised correctly");
     ok(p->b == 666u, "reg[0].user->b is initialised correctly");
-    p = t.entry[1].user;
+    p = reg_entry_get_user(&t.entry[1]);
     ok(p->a == 42u,  "reg[1].user->a is initialised correctly");
     ok(p->b == 666u, "reg[1].user->b is initialised correctly");
 }

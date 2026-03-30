@@ -27,6 +27,7 @@
 #include <string.h>
 
 #include <ufw/bit-operations.h>
+#include <ufw/register-definitions.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -139,19 +140,18 @@ typedef struct RegisterSerDes {
     registerDes des;
 } RegisterSerDes;
 
-typedef enum __attribute__((__packed__)) RegisterValidatorType {
-    REGV_TYPE_TRIVIAL  = 0,
-    REGV_TYPE_FAIL     = (1U << 0U),
-    REGV_TYPE_MIN      = (1U << 1U),
-    REGV_TYPE_MAX      = (1U << 2U),
-    REGV_TYPE_RANGE    = REGV_TYPE_MIN | REGV_TYPE_MAX,
-    REGV_TYPE_CALLBACK = (1U << 3U),
-} RegisterValidatorType;
+typedef enum __attribute__((__packed__)) RegisterFlags {
+    REG_FLAG_VAL_TRIVIAL      = 0,
+    REG_FLAG_VAL_FAIL         = (1U << 0U),
+    REG_FLAG_VAL_MIN          = (1U << 1U),
+    REG_FLAG_VAL_MAX          = (1U << 2U),
+    REG_FLAG_VAL_RANGE        = REG_FLAG_VAL_MIN | REG_FLAG_VAL_MAX,
+    REG_FLAG_VAL_CALLBACK     = (1U << 3U),
+    REG_FLAG_VAL_MASK = REG_FLAG_VAL_FAIL | REG_FLAG_VAL_MIN | REG_FLAG_VAL_MAX | REG_FLAG_VAL_CALLBACK,
+    REG_FLAG_FIELD_OFFSET = (1U << 4U),
+    REG_FLAG_USER_PTR     = (1U << 5U),
+} RegisterFlags;
 
-typedef struct RegisterCallbackData {
-    RegisterValueU default_value;
-    validatorFunction cb;
-} RegisterCallbackData;
 
 typedef enum RegisterEntryFlags {
     REG_EF_TOUCHED = (1U << 0U)
@@ -163,7 +163,6 @@ struct RegisterEntry {
     RegisterOffset offset;
     const void *reg_data;
     char *name;
-    void *user;
     RegisterType type;
     uint8_t type_flags;
     uint8_t flags;
@@ -171,7 +170,7 @@ struct RegisterEntry {
 
 #define REGISTER_ENTRY_END                                  \
     { .address = 0, .area = NULL, .offset = 0,              \
-      .reg_data = NULL, .name = NULL, .user = NULL,         \
+      .reg_data = NULL, .name = NULL,                       \
       .type = REG_TYPE_INVALID, .type_flags = 0,            \
       .flags = 0 }
 
@@ -263,44 +262,47 @@ typedef int(*registerCallback)(RegisterTable*, RegisterHandle, void*);
     .name = NULL
 #endif
 
-/* Helper: extract the concrete C type from a RegisterValueU member name */
+/* Helpers for reg_data compound literals */
+#define REG_PACKED_DATA(...)                                               \
+    (&(const struct __attribute__((__packed__)) { __VA_ARGS__ })
 #define REG_TYPEOF_MEMBER(MEMBER) __typeof__(((RegisterValueU*)0)->MEMBER)
+#define RT(M) REG_TYPEOF_MEMBER(M)
 
-#define MAKE_REGISTERx(IDX,ADDR,TYPE,MEMBER,DEFAULT,USR)                    \
-    [IDX] = { REGCOMMON(IDX,ADDR,TYPE),                                     \
-              .type = (TYPE), .type_flags = REGV_TYPE_TRIVIAL,              \
-              .reg_data = ((const REG_TYPEOF_MEMBER(MEMBER)[]){ DEFAULT }),\
-              .user = (USR) }
+#define MAKE_REGISTERx(IDX,ADDR,TYPE,MEMBER,DEFAULT,USR)                        \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE),                                         \
+              .type = (TYPE), .type_flags = REG_FLAG_USER_PTR,                 \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def; void *user;           \
+                  ){ DEFAULT, (USR) }) }
 
-#define MAKE_FAIL_REGISTERx(IDX,ADDR,TYPE,MEMBER,DEFAULT,USR)              \
-    [IDX] = { REGCOMMON(IDX,ADDR,TYPE),                                    \
-              .type = (TYPE), .type_flags = REGV_TYPE_FAIL,                \
-              .reg_data = ((const REG_TYPEOF_MEMBER(MEMBER)[]){ DEFAULT }),\
-              .user = (USR) }
+#define MAKE_FAIL_REGISTERx(IDX,ADDR,TYPE,MEMBER,DEFAULT,USR)                   \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE),                                         \
+              .type = (TYPE), .type_flags = REG_FLAG_VAL_FAIL | REG_FLAG_USER_PTR, \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def; void *user;           \
+                  ){ DEFAULT, (USR) }) }
 
-#define MAKE_MIN_REGISTERx(IDX,ADDR,TYPE,MEMBER,DEFAULT,MIN,USR)           \
-    [IDX] = { REGCOMMON(IDX,ADDR,TYPE),                                    \
-              .type = (TYPE), .type_flags = REGV_TYPE_MIN,                 \
-              .reg_data = ((const REG_TYPEOF_MEMBER(MEMBER)[]){ DEFAULT, MIN }),\
-              .user = (USR) }
+#define MAKE_MIN_REGISTERx(IDX,ADDR,TYPE,MEMBER,DEFAULT,MIN,USR)                \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE),                                         \
+              .type = (TYPE), .type_flags = REG_FLAG_VAL_MIN | REG_FLAG_USER_PTR, \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def; RT(MEMBER) min;       \
+                  void *user;){ DEFAULT, MIN, (USR) }) }
 
-#define MAKE_MAX_REGISTERx(IDX,ADDR,TYPE,MEMBER,DEFAULT,MAX,USR)           \
-    [IDX] = { REGCOMMON(IDX,ADDR,TYPE),                                    \
-              .type = (TYPE), .type_flags = REGV_TYPE_MAX,                 \
-              .reg_data = ((const REG_TYPEOF_MEMBER(MEMBER)[]){ DEFAULT, MAX }),\
-              .user = (USR) }
+#define MAKE_MAX_REGISTERx(IDX,ADDR,TYPE,MEMBER,DEFAULT,MAX,USR)                \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE),                                         \
+              .type = (TYPE), .type_flags = REG_FLAG_VAL_MAX | REG_FLAG_USER_PTR, \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def; RT(MEMBER) max;       \
+                  void *user;){ DEFAULT, MAX, (USR) }) }
 
-#define MAKE_RANGE_REGISTERx(IDX,ADDR,TYPE,MEMBER,DEFAULT,MIN,MAX,USR)     \
-    [IDX] = { REGCOMMON(IDX,ADDR,TYPE),                                    \
-              .type = (TYPE), .type_flags = REGV_TYPE_RANGE,               \
-              .reg_data = ((const REG_TYPEOF_MEMBER(MEMBER)[]){ DEFAULT, MIN, MAX }),\
-              .user = (USR) }
+#define MAKE_RANGE_REGISTERx(IDX,ADDR,TYPE,MEMBER,DEFAULT,MIN,MAX,USR)          \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE),                                         \
+              .type = (TYPE), .type_flags = REG_FLAG_VAL_RANGE | REG_FLAG_USER_PTR, \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def; RT(MEMBER) min;       \
+                  RT(MEMBER) max; void *user;){ DEFAULT, MIN, MAX, (USR) }) }
 
-#define MAKE_VALIDATOR_REGISTERx(IDX,ADDR,TYPE,MEMBER,DEFAULT,FNC,USR)     \
-    [IDX] = { REGCOMMON(IDX,ADDR,TYPE),                                    \
-              .type = (TYPE), .type_flags = REGV_TYPE_CALLBACK,            \
-              .reg_data = (&(const RegisterCallbackData){ .cb = (FNC), .default_value.MEMBER = (DEFAULT) }),\
-              .user = (USR) }
+#define MAKE_VALIDATOR_REGISTERx(IDX,ADDR,TYPE,MEMBER,DEFAULT,FNC,USR)          \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE),                                         \
+              .type = (TYPE), .type_flags = REG_FLAG_VAL_CALLBACK | REG_FLAG_USER_PTR, \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def; validatorFunction cb;  \
+                  void *user;){ DEFAULT, (FNC), (USR) }) }
 
 #define MAKE_REGISTER(IDX,ADDR,TYPE,MEMBER,DEFAULT)     \
     MAKE_REGISTERx(IDX,ADDR,TYPE,MEMBER,DEFAULT,NULL)
@@ -320,112 +322,68 @@ typedef int(*registerCallback)(RegisterTable*, RegisterHandle, void*);
 #define MAKE_VALIDATOR_REGISTER(IDX,ADDR,TYPE,MEMBER,DEFAULT,FNC)       \
     MAKE_VALIDATOR_REGISTERx(IDX,ADDR,TYPE,MEMBER,DEFAULT,FNC,NULL)
 
-/*
- * Register Specification Front-Ends
- *
- * This code is generated by ‘tools/make-register-macros.scm’, since manual
- * definition is too tedious and error prone. For this portion, the 80
- * characters style rule is suspended.
- */
+/* Field-offset variants: reg_data = {typed slots..., uint16_t field_offset} */
 
-#define REG_U16(I,A,D)                 MAKE_REGISTER(I,A,REG_TYPE_UINT16,u16,D)
-#define REGx_U16(I,A,D,U)              MAKE_REGISTERx(I,A,REG_TYPE_UINT16,u16,D,U)
-#define REG_U16FAIL(I,A,D)             MAKE_FAIL_REGISTER(I,A,REG_TYPE_UINT16,u16,D)
-#define REGx_U16FAIL(I,A,D,U)          MAKE_FAIL_REGISTERx(I,A,REG_TYPE_UINT16,u16,D,U)
-#define REG_U16MIN(I,A,MIN,D)          MAKE_MIN_REGISTER(I,A,REG_TYPE_UINT16,u16,D,MIN)
-#define REGx_U16MIN(I,A,MIN,D,U)       MAKE_MIN_REGISTERx(I,A,REG_TYPE_UINT16,u16,D,MIN,U)
-#define REG_U16MAX(I,A,MAX,D)          MAKE_MAX_REGISTER(I,A,REG_TYPE_UINT16,u16,D,MAX)
-#define REGx_U16MAX(I,A,MAX,D,U)       MAKE_MAX_REGISTERx(I,A,REG_TYPE_UINT16,u16,D,MAX,U)
-#define REG_U16RANGE(I,A,MIN,MAX,D)    MAKE_RANGE_REGISTER(I,A,REG_TYPE_UINT16,u16,D,MIN,MAX)
-#define REGx_U16RANGE(I,A,MIN,MAX,D,U) MAKE_RANGE_REGISTERx(I,A,REG_TYPE_UINT16,u16,D,MIN,MAX,U)
-#define REG_U16FNC(I,A,FNC,D)          MAKE_VALIDATOR_REGISTER(I,A,REG_TYPE_UINT16,u16,D,FNC)
-#define REGx_U16FNC(I,A,FNC,D,U)       MAKE_VALIDATOR_REGISTERx(I,A,REG_TYPE_UINT16,u16,D,FNC,U)
-#define REG_U32(I,A,D)                 MAKE_REGISTER(I,A,REG_TYPE_UINT32,u32,D)
-#define REGx_U32(I,A,D,U)              MAKE_REGISTERx(I,A,REG_TYPE_UINT32,u32,D,U)
-#define REG_U32FAIL(I,A,D)             MAKE_FAIL_REGISTER(I,A,REG_TYPE_UINT32,u32,D)
-#define REGx_U32FAIL(I,A,D,U)          MAKE_FAIL_REGISTERx(I,A,REG_TYPE_UINT32,u32,D,U)
-#define REG_U32MIN(I,A,MIN,D)          MAKE_MIN_REGISTER(I,A,REG_TYPE_UINT32,u32,D,MIN)
-#define REGx_U32MIN(I,A,MIN,D,U)       MAKE_MIN_REGISTERx(I,A,REG_TYPE_UINT32,u32,D,MIN,U)
-#define REG_U32MAX(I,A,MAX,D)          MAKE_MAX_REGISTER(I,A,REG_TYPE_UINT32,u32,D,MAX)
-#define REGx_U32MAX(I,A,MAX,D,U)       MAKE_MAX_REGISTERx(I,A,REG_TYPE_UINT32,u32,D,MAX,U)
-#define REG_U32RANGE(I,A,MIN,MAX,D)    MAKE_RANGE_REGISTER(I,A,REG_TYPE_UINT32,u32,D,MIN,MAX)
-#define REGx_U32RANGE(I,A,MIN,MAX,D,U) MAKE_RANGE_REGISTERx(I,A,REG_TYPE_UINT32,u32,D,MIN,MAX,U)
-#define REG_U32FNC(I,A,FNC,D)          MAKE_VALIDATOR_REGISTER(I,A,REG_TYPE_UINT32,u32,D,FNC)
-#define REGx_U32FNC(I,A,FNC,D,U)       MAKE_VALIDATOR_REGISTERx(I,A,REG_TYPE_UINT32,u32,D,FNC,U)
-#define REG_U64(I,A,D)                 MAKE_REGISTER(I,A,REG_TYPE_UINT64,u64,D)
-#define REGx_U64(I,A,D,U)              MAKE_REGISTERx(I,A,REG_TYPE_UINT64,u64,D,U)
-#define REG_U64FAIL(I,A,D)             MAKE_FAIL_REGISTER(I,A,REG_TYPE_UINT64,u64,D)
-#define REGx_U64FAIL(I,A,D,U)          MAKE_FAIL_REGISTERx(I,A,REG_TYPE_UINT64,u64,D,U)
-#define REG_U64MIN(I,A,MIN,D)          MAKE_MIN_REGISTER(I,A,REG_TYPE_UINT64,u64,D,MIN)
-#define REGx_U64MIN(I,A,MIN,D,U)       MAKE_MIN_REGISTERx(I,A,REG_TYPE_UINT64,u64,D,MIN,U)
-#define REG_U64MAX(I,A,MAX,D)          MAKE_MAX_REGISTER(I,A,REG_TYPE_UINT64,u64,D,MAX)
-#define REGx_U64MAX(I,A,MAX,D,U)       MAKE_MAX_REGISTERx(I,A,REG_TYPE_UINT64,u64,D,MAX,U)
-#define REG_U64RANGE(I,A,MIN,MAX,D)    MAKE_RANGE_REGISTER(I,A,REG_TYPE_UINT64,u64,D,MIN,MAX)
-#define REGx_U64RANGE(I,A,MIN,MAX,D,U) MAKE_RANGE_REGISTERx(I,A,REG_TYPE_UINT64,u64,D,MIN,MAX,U)
-#define REG_U64FNC(I,A,FNC,D)          MAKE_VALIDATOR_REGISTER(I,A,REG_TYPE_UINT64,u64,D,FNC)
-#define REGx_U64FNC(I,A,FNC,D,U)       MAKE_VALIDATOR_REGISTERx(I,A,REG_TYPE_UINT64,u64,D,FNC,U)
-#define REG_S16(I,A,D)                 MAKE_REGISTER(I,A,REG_TYPE_SINT16,s16,D)
-#define REGx_S16(I,A,D,U)              MAKE_REGISTERx(I,A,REG_TYPE_SINT16,s16,D,U)
-#define REG_S16FAIL(I,A,D)             MAKE_FAIL_REGISTER(I,A,REG_TYPE_SINT16,s16,D)
-#define REGx_S16FAIL(I,A,D,U)          MAKE_FAIL_REGISTERx(I,A,REG_TYPE_SINT16,s16,D,U)
-#define REG_S16MIN(I,A,MIN,D)          MAKE_MIN_REGISTER(I,A,REG_TYPE_SINT16,s16,D,MIN)
-#define REGx_S16MIN(I,A,MIN,D,U)       MAKE_MIN_REGISTERx(I,A,REG_TYPE_SINT16,s16,D,MIN,U)
-#define REG_S16MAX(I,A,MAX,D)          MAKE_MAX_REGISTER(I,A,REG_TYPE_SINT16,s16,D,MAX)
-#define REGx_S16MAX(I,A,MAX,D,U)       MAKE_MAX_REGISTERx(I,A,REG_TYPE_SINT16,s16,D,MAX,U)
-#define REG_S16RANGE(I,A,MIN,MAX,D)    MAKE_RANGE_REGISTER(I,A,REG_TYPE_SINT16,s16,D,MIN,MAX)
-#define REGx_S16RANGE(I,A,MIN,MAX,D,U) MAKE_RANGE_REGISTERx(I,A,REG_TYPE_SINT16,s16,D,MIN,MAX,U)
-#define REG_S16FNC(I,A,FNC,D)          MAKE_VALIDATOR_REGISTER(I,A,REG_TYPE_SINT16,s16,D,FNC)
-#define REGx_S16FNC(I,A,FNC,D,U)       MAKE_VALIDATOR_REGISTERx(I,A,REG_TYPE_SINT16,s16,D,FNC,U)
-#define REG_S32(I,A,D)                 MAKE_REGISTER(I,A,REG_TYPE_SINT32,s32,D)
-#define REGx_S32(I,A,D,U)              MAKE_REGISTERx(I,A,REG_TYPE_SINT32,s32,D,U)
-#define REG_S32FAIL(I,A,D)             MAKE_FAIL_REGISTER(I,A,REG_TYPE_SINT32,s32,D)
-#define REGx_S32FAIL(I,A,D,U)          MAKE_FAIL_REGISTERx(I,A,REG_TYPE_SINT32,s32,D,U)
-#define REG_S32MIN(I,A,MIN,D)          MAKE_MIN_REGISTER(I,A,REG_TYPE_SINT32,s32,D,MIN)
-#define REGx_S32MIN(I,A,MIN,D,U)       MAKE_MIN_REGISTERx(I,A,REG_TYPE_SINT32,s32,D,MIN,U)
-#define REG_S32MAX(I,A,MAX,D)          MAKE_MAX_REGISTER(I,A,REG_TYPE_SINT32,s32,D,MAX)
-#define REGx_S32MAX(I,A,MAX,D,U)       MAKE_MAX_REGISTERx(I,A,REG_TYPE_SINT32,s32,D,MAX,U)
-#define REG_S32RANGE(I,A,MIN,MAX,D)    MAKE_RANGE_REGISTER(I,A,REG_TYPE_SINT32,s32,D,MIN,MAX)
-#define REGx_S32RANGE(I,A,MIN,MAX,D,U) MAKE_RANGE_REGISTERx(I,A,REG_TYPE_SINT32,s32,D,MIN,MAX,U)
-#define REG_S32FNC(I,A,FNC,D)          MAKE_VALIDATOR_REGISTER(I,A,REG_TYPE_SINT32,s32,D,FNC)
-#define REGx_S32FNC(I,A,FNC,D,U)       MAKE_VALIDATOR_REGISTERx(I,A,REG_TYPE_SINT32,s32,D,FNC,U)
-#define REG_S64(I,A,D)                 MAKE_REGISTER(I,A,REG_TYPE_SINT64,s64,D)
-#define REGx_S64(I,A,D,U)              MAKE_REGISTERx(I,A,REG_TYPE_SINT64,s64,D,U)
-#define REG_S64FAIL(I,A,D)             MAKE_FAIL_REGISTER(I,A,REG_TYPE_SINT64,s64,D)
-#define REGx_S64FAIL(I,A,D,U)          MAKE_FAIL_REGISTERx(I,A,REG_TYPE_SINT64,s64,D,U)
-#define REG_S64MIN(I,A,MIN,D)          MAKE_MIN_REGISTER(I,A,REG_TYPE_SINT64,s64,D,MIN)
-#define REGx_S64MIN(I,A,MIN,D,U)       MAKE_MIN_REGISTERx(I,A,REG_TYPE_SINT64,s64,D,MIN,U)
-#define REG_S64MAX(I,A,MAX,D)          MAKE_MAX_REGISTER(I,A,REG_TYPE_SINT64,s64,D,MAX)
-#define REGx_S64MAX(I,A,MAX,D,U)       MAKE_MAX_REGISTERx(I,A,REG_TYPE_SINT64,s64,D,MAX,U)
-#define REG_S64RANGE(I,A,MIN,MAX,D)    MAKE_RANGE_REGISTER(I,A,REG_TYPE_SINT64,s64,D,MIN,MAX)
-#define REGx_S64RANGE(I,A,MIN,MAX,D,U) MAKE_RANGE_REGISTERx(I,A,REG_TYPE_SINT64,s64,D,MIN,MAX,U)
-#define REG_S64FNC(I,A,FNC,D)          MAKE_VALIDATOR_REGISTER(I,A,REG_TYPE_SINT64,s64,D,FNC)
-#define REGx_S64FNC(I,A,FNC,D,U)       MAKE_VALIDATOR_REGISTERx(I,A,REG_TYPE_SINT64,s64,D,FNC,U)
-#define REG_F32(I,A,D)                 MAKE_REGISTER(I,A,REG_TYPE_FLOAT32,f32,D)
-#define REGx_F32(I,A,D,U)              MAKE_REGISTERx(I,A,REG_TYPE_FLOAT32,f32,D,U)
-#define REG_F32FAIL(I,A,D)             MAKE_FAIL_REGISTER(I,A,REG_TYPE_FLOAT32,f32,D)
-#define REGx_F32FAIL(I,A,D,U)          MAKE_FAIL_REGISTERx(I,A,REG_TYPE_FLOAT32,f32,D,U)
-#define REG_F32MIN(I,A,MIN,D)          MAKE_MIN_REGISTER(I,A,REG_TYPE_FLOAT32,f32,D,MIN)
-#define REGx_F32MIN(I,A,MIN,D,U)       MAKE_MIN_REGISTERx(I,A,REG_TYPE_FLOAT32,f32,D,MIN,U)
-#define REG_F32MAX(I,A,MAX,D)          MAKE_MAX_REGISTER(I,A,REG_TYPE_FLOAT32,f32,D,MAX)
-#define REGx_F32MAX(I,A,MAX,D,U)       MAKE_MAX_REGISTERx(I,A,REG_TYPE_FLOAT32,f32,D,MAX,U)
-#define REG_F32RANGE(I,A,MIN,MAX,D)    MAKE_RANGE_REGISTER(I,A,REG_TYPE_FLOAT32,f32,D,MIN,MAX)
-#define REGx_F32RANGE(I,A,MIN,MAX,D,U) MAKE_RANGE_REGISTERx(I,A,REG_TYPE_FLOAT32,f32,D,MIN,MAX,U)
-#define REG_F32FNC(I,A,FNC,D)          MAKE_VALIDATOR_REGISTER(I,A,REG_TYPE_FLOAT32,f32,D,FNC)
-#define REGx_F32FNC(I,A,FNC,D,U)       MAKE_VALIDATOR_REGISTERx(I,A,REG_TYPE_FLOAT32,f32,D,FNC,U)
-#define REG_F64(I,A,D)                 MAKE_REGISTER(I,A,REG_TYPE_FLOAT64,f64,D)
-#define REGx_F64(I,A,D,U)              MAKE_REGISTERx(I,A,REG_TYPE_FLOAT64,f64,D,U)
-#define REG_F64FAIL(I,A,D)             MAKE_FAIL_REGISTER(I,A,REG_TYPE_FLOAT64,f64,D)
-#define REGx_F64FAIL(I,A,D,U)          MAKE_FAIL_REGISTERx(I,A,REG_TYPE_FLOAT64,f64,D,U)
-#define REG_F64MIN(I,A,MIN,D)          MAKE_MIN_REGISTER(I,A,REG_TYPE_FLOAT64,f64,D,MIN)
-#define REGx_F64MIN(I,A,MIN,D,U)       MAKE_MIN_REGISTERx(I,A,REG_TYPE_FLOAT64,f64,D,MIN,U)
-#define REG_F64MAX(I,A,MAX,D)          MAKE_MAX_REGISTER(I,A,REG_TYPE_FLOAT64,f64,D,MAX)
-#define REGx_F64MAX(I,A,MAX,D,U)       MAKE_MAX_REGISTERx(I,A,REG_TYPE_FLOAT64,f64,D,MAX,U)
-#define REG_F64RANGE(I,A,MIN,MAX,D)    MAKE_RANGE_REGISTER(I,A,REG_TYPE_FLOAT64,f64,D,MIN,MAX)
-#define REGx_F64RANGE(I,A,MIN,MAX,D,U) MAKE_RANGE_REGISTERx(I,A,REG_TYPE_FLOAT64,f64,D,MIN,MAX,U)
-#define REG_F64FNC(I,A,FNC,D)          MAKE_VALIDATOR_REGISTER(I,A,REG_TYPE_FLOAT64,f64,D,FNC)
-#define REGx_F64FNC(I,A,FNC,D,U)       MAKE_VALIDATOR_REGISTERx(I,A,REG_TYPE_FLOAT64,f64,D,FNC,U)
+#define MAKE_REGISTERfx(IDX,ADDR,TYPE,MEMBER,DEFAULT,STRUCT,FIELD,USR)     \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE),                                         \
+              .type = (TYPE), .type_flags = REG_FLAG_FIELD_OFFSET | REG_FLAG_USER_PTR, \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def;                       \
+                  uint16_t field_offset; void *user;){                          \
+                  DEFAULT, offsetof(STRUCT, FIELD), (USR) }) }
 
-/* End of Registers Specification Front-Ends */
+#define MAKE_FAIL_REGISTERfx(IDX,ADDR,TYPE,MEMBER,DEFAULT,STRUCT,FIELD,USR) \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE),                                         \
+              .type = (TYPE), .type_flags = REG_FLAG_VAL_FAIL | REG_FLAG_FIELD_OFFSET | REG_FLAG_USER_PTR, \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def;                       \
+                  uint16_t field_offset; void *user;){                          \
+                  DEFAULT, offsetof(STRUCT, FIELD), (USR) }) }
+
+#define MAKE_MIN_REGISTERfx(IDX,ADDR,TYPE,MEMBER,DEFAULT,MIN,STRUCT,FIELD,USR) \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE),                                         \
+              .type = (TYPE), .type_flags = REG_FLAG_VAL_MIN | REG_FLAG_FIELD_OFFSET | REG_FLAG_USER_PTR, \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def; RT(MEMBER) min;       \
+                  uint16_t field_offset; void *user;){                          \
+                  DEFAULT, MIN, offsetof(STRUCT, FIELD), (USR) }) }
+
+#define MAKE_MAX_REGISTERfx(IDX,ADDR,TYPE,MEMBER,DEFAULT,MAX,STRUCT,FIELD,USR) \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE),                                         \
+              .type = (TYPE), .type_flags = REG_FLAG_VAL_MAX | REG_FLAG_FIELD_OFFSET | REG_FLAG_USER_PTR, \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def; RT(MEMBER) max;       \
+                  uint16_t field_offset; void *user;){                          \
+                  DEFAULT, MAX, offsetof(STRUCT, FIELD), (USR) }) }
+
+#define MAKE_RANGE_REGISTERfx(IDX,ADDR,TYPE,MEMBER,DEFAULT,MIN,MAX,STRUCT,FIELD,USR) \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE),                                         \
+              .type = (TYPE), .type_flags = REG_FLAG_VAL_RANGE | REG_FLAG_FIELD_OFFSET | REG_FLAG_USER_PTR, \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def; RT(MEMBER) min;       \
+                  RT(MEMBER) max; uint16_t field_offset; void *user;){          \
+                  DEFAULT, MIN, MAX, offsetof(STRUCT, FIELD), (USR) }) }
+
+#define MAKE_VALIDATOR_REGISTERfx(IDX,ADDR,TYPE,MEMBER,DEFAULT,FNC,STRUCT,FIELD,USR) \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE),                                         \
+              .type = (TYPE), .type_flags = REG_FLAG_VAL_CALLBACK | REG_FLAG_FIELD_OFFSET | REG_FLAG_USER_PTR, \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def; validatorFunction cb;  \
+                  uint16_t field_offset; void *user;){                          \
+                  DEFAULT, (FNC), offsetof(STRUCT, FIELD), (USR) }) }
+
+#define MAKE_REGISTERf(IDX,ADDR,TYPE,MEMBER,DEFAULT,STRUCT,FIELD)           \
+    MAKE_REGISTERfx(IDX,ADDR,TYPE,MEMBER,DEFAULT,STRUCT,FIELD,NULL)
+
+#define MAKE_FAIL_REGISTERf(IDX,ADDR,TYPE,MEMBER,DEFAULT,STRUCT,FIELD)      \
+    MAKE_FAIL_REGISTERfx(IDX,ADDR,TYPE,MEMBER,DEFAULT,STRUCT,FIELD,NULL)
+
+#define MAKE_MIN_REGISTERf(IDX,ADDR,TYPE,MEMBER,DEFAULT,MIN,STRUCT,FIELD)   \
+    MAKE_MIN_REGISTERfx(IDX,ADDR,TYPE,MEMBER,DEFAULT,MIN,STRUCT,FIELD,NULL)
+
+#define MAKE_MAX_REGISTERf(IDX,ADDR,TYPE,MEMBER,DEFAULT,MAX,STRUCT,FIELD)   \
+    MAKE_MAX_REGISTERfx(IDX,ADDR,TYPE,MEMBER,DEFAULT,MAX,STRUCT,FIELD,NULL)
+
+#define MAKE_RANGE_REGISTERf(IDX,ADDR,TYPE,MEMBER,DEFAULT,MIN,MAX,STRUCT,FIELD) \
+    MAKE_RANGE_REGISTERfx(IDX,ADDR,TYPE,MEMBER,DEFAULT,MIN,MAX,STRUCT,FIELD,NULL)
+
+#define MAKE_VALIDATOR_REGISTERf(IDX,ADDR,TYPE,MEMBER,DEFAULT,FNC,STRUCT,FIELD) \
+    MAKE_VALIDATOR_REGISTERfx(IDX,ADDR,TYPE,MEMBER,DEFAULT,FNC,STRUCT,FIELD,NULL)
+
 
 /*
  * Public Functions
@@ -493,10 +451,58 @@ extern const size_t rds_size[];
 
 /* reg_data accessor helpers */
 
-static inline RegisterValidatorType
+static inline RegisterFlags
 reg_entry_get_validator_type(const RegisterEntry *e)
 {
-    return e->type_flags;
+    return e->type_flags & REG_FLAG_VAL_MASK;
+}
+
+/**
+ * Compute the byte offset of a flag's data within reg_data.
+ *
+ * Default value (native size) is always at offset 0. Remaining fields
+ * are laid out in flag bit order (low bits first). Each flag contributes
+ * a known size. All reg_data compound literals are packed structs.
+ */
+static inline size_t
+reg_data_offset(const RegisterEntry *e, uint8_t flag)
+{
+    assert(e->reg_data != NULL);
+    if (flag == 0) {
+        return 0;
+    }
+
+    size_t val_sz = rds_size[e->type] * sizeof(RegisterAtom);
+    size_t off = val_sz; /* skip default (always first) */
+
+    /* Walk bits below the requested flag, sum their sizes.
+     * All reg_data structs are packed, so no alignment padding. */
+    for (uint8_t bit = 1; bit < flag; bit <<= 1) {
+        if (!(e->type_flags & bit)) {
+            continue;
+        }
+        switch (bit) {
+        case REG_FLAG_VAL_FAIL:
+            break; /* no data */
+        case REG_FLAG_VAL_MIN:
+        case REG_FLAG_VAL_MAX:
+            off += val_sz;
+            break;
+        case REG_FLAG_VAL_CALLBACK:
+            off += sizeof(validatorFunction);
+            break;
+        case REG_FLAG_FIELD_OFFSET:
+            off += sizeof(uint16_t);
+            break;
+        case REG_FLAG_USER_PTR:
+            off += sizeof(void *);
+            break;
+        default:
+            break;
+        }
+    }
+
+    return off;
 }
 
 static inline RegisterValueU
@@ -505,11 +511,7 @@ reg_entry_get_default(const RegisterEntry *e)
     RegisterValueU v = {0};
     if (e->reg_data != NULL) {
         size_t sz = rds_size[e->type] * sizeof(RegisterAtom);
-        if (e->type_flags & REGV_TYPE_CALLBACK) {
-            v = ((const RegisterCallbackData *)e->reg_data)->default_value;
-        } else {
-            memcpy(&v, e->reg_data, sz);
-        }
+        memcpy(&v, e->reg_data, sz);
     }
     return v;
 }
@@ -517,31 +519,50 @@ reg_entry_get_default(const RegisterEntry *e)
 static inline RegisterValueU
 reg_entry_get_min(const RegisterEntry *e)
 {
-    assert(e->type_flags & REGV_TYPE_MIN);
+    assert(e->type_flags & REG_FLAG_VAL_MIN);
     RegisterValueU v = {0};
     size_t sz = rds_size[e->type] * sizeof(RegisterAtom);
-    memcpy(&v, (const uint8_t *)e->reg_data + sz, sz);
+    memcpy(&v, (const uint8_t *)e->reg_data + reg_data_offset(e, REG_FLAG_VAL_MIN), sz);
     return v;
 }
 
 static inline RegisterValueU
 reg_entry_get_max(const RegisterEntry *e)
 {
-    assert(e->type_flags & REGV_TYPE_MAX);
+    assert(e->type_flags & REG_FLAG_VAL_MAX);
     RegisterValueU v = {0};
     size_t sz = rds_size[e->type] * sizeof(RegisterAtom);
-    /* max after min if both present: {default, [min,] max} */
-    size_t offset = (e->type_flags & REGV_TYPE_MIN) ? 2 * sz : sz;
-    memcpy(&v, (const uint8_t *)e->reg_data + offset, sz);
+    memcpy(&v, (const uint8_t *)e->reg_data + reg_data_offset(e, REG_FLAG_VAL_MAX), sz);
     return v;
 }
 
 static inline validatorFunction
 reg_entry_get_cb(const RegisterEntry *e)
 {
-    assert(e->type_flags & REGV_TYPE_CALLBACK);
-    assert(e->reg_data != NULL);
-    return ((const RegisterCallbackData *)e->reg_data)->cb;
+    assert(e->type_flags & REG_FLAG_VAL_CALLBACK);
+    validatorFunction cb;
+    memcpy(&cb, (const uint8_t *)e->reg_data + reg_data_offset(e, REG_FLAG_VAL_CALLBACK), sizeof(cb));
+    return cb;
+}
+
+static inline uint16_t
+reg_entry_get_field_offset(const RegisterEntry *e)
+{
+    assert(e->type_flags & REG_FLAG_FIELD_OFFSET);
+    uint16_t v;
+    memcpy(&v, (const uint8_t *)e->reg_data + reg_data_offset(e, REG_FLAG_FIELD_OFFSET), sizeof(v));
+    return v;
+}
+
+static inline void *
+reg_entry_get_user(const RegisterEntry *e)
+{
+    if (!(e->type_flags & REG_FLAG_USER_PTR)) {
+        return NULL;
+    }
+    void *v;
+    memcpy(&v, (const uint8_t *)e->reg_data + reg_data_offset(e, REG_FLAG_USER_PTR), sizeof(v));
+    return v;
 }
 
 /* Existing public inline helpers */
