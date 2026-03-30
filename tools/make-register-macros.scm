@@ -54,6 +54,67 @@
     (range           ,(← MIN MAX))
     ((fnc validator) ,(← FNC))))
 
+;; Backend macro generation.
+;;
+;; Each variant specifies: flag-name, struct-fields, init-values, macro-args.
+;; The field? and user? dimensions add their own fields/values/flags.
+
+(define backend-variants
+  '((#f         "REG_FLAG_VAL_TRIVIAL"  ()                              ()          ())
+    (fail       "REG_FLAG_VAL_FAIL"     ()                              ()          ())
+    (min        "REG_FLAG_VAL_MIN"      ("RT(MEMBER) min")              ("MIN")     ("MIN"))
+    (max        "REG_FLAG_VAL_MAX"      ("RT(MEMBER) max")              ("MAX")     ("MAX"))
+    (range      "REG_FLAG_VAL_RANGE"    ("RT(MEMBER) min"
+                                         "RT(MEMBER) max")             ("MIN" "MAX") ("MIN" "MAX"))
+    (validator  "REG_FLAG_VAL_CALLBACK" ("validatorFunction cb")        ("(FNC)")   ("FNC"))))
+
+(define (backend-name variant field? user?)
+  (string-append "MAKE_"
+                 (if (eq? variant '#f) ""
+                     (string-append (string-upcase (symbol->string variant)) "_"))
+                 "REGISTER"
+                 (if field? "f" "")
+                 (if user? "x" "")))
+
+(define (generate-backend-macro variant field? user?)
+  (match variant
+    ((name flag-str fields inits args)
+     (let* ((all-flags (filter identity
+               (list (if (eq? name '#f) #f flag-str)
+                     (if field? "REG_FLAG_FIELD_OFFSET" #f)
+                     (if user? "REG_FLAG_USER_PTR" #f))))
+            (flags-expr (if (null? all-flags) "REG_FLAG_VAL_TRIVIAL"
+                            (string-join all-flags " | ")))
+            (struct-fields (append '("RT(MEMBER) def")
+                                   fields
+                                   (if field? '("uint16_t field_offset") '())
+                                   (if user? '("void *user") '())))
+            (init-values (append '("DEFAULT")
+                                 inits
+                                 (if field? '("offsetof(STRUCT, FIELD)") '())
+                                 (if user? '("(USR)") '())))
+            (macro-args (append '("IDX" "ADDR" "TYPE" "MEMBER" "DEFAULT")
+                                args
+                                (if field? '("STRUCT" "FIELD") '())
+                                (if user? '("USR") '())))
+            (mname (backend-name name field? user?)))
+       (format #t "#define ~a(~a) \\~%" mname (string-join macro-args ","))
+       (format #t "    [IDX] = { REGCOMMON(IDX,ADDR,TYPE), \\~%")
+       (format #t "              .type = (TYPE), .type_flags = ~a, \\~%" flags-expr)
+       (format #t "              .reg_data = REG_PACKED_DATA(~a;){ ~a }) }~%"
+               (string-join struct-fields "; ")
+               (string-join init-values ", "))))))
+
+(define (generate-all-backends)
+  (for-each (lambda (prefix)
+              (match prefix
+                ((user? field?)
+                 (for-each (lambda (v)
+                             (generate-backend-macro v field? user?)
+                             (newline))
+                           backend-variants))))
+            '((#f #f) (#t #f) (#f #t) (#t #t))))
+
 ;; Generate code from specifications. This is a list of records that look like
 ;; this:
 ;;
@@ -94,6 +155,44 @@
  *
  * @}
  */
+ 
+#include <stdint.h>
+
+typedef enum __attribute__((__packed__)) RegisterType {
+    REG_TYPE_UINT16,
+    REG_TYPE_UINT32,
+    REG_TYPE_UINT64,
+    REG_TYPE_SINT16,
+    REG_TYPE_SINT32,
+    REG_TYPE_SINT64,
+    REG_TYPE_FLOAT32,
+    REG_TYPE_FLOAT64,
+    REG_TYPE_INVALID
+} RegisterType;
+
+typedef union RegisterValueU {
+    uint16_t u16;
+    uint32_t u32;
+    uint64_t u64;
+    int16_t s16;
+    int32_t s32;
+    int64_t s64;
+    float f32;
+    double f64;
+} RegisterValueU;
+
+/* Helpers for reg_data compound literals */
+#define REG_PACKED_DATA(...)                                               \\
+    (&(const struct __attribute__((__packed__)) { __VA_ARGS__ })
+#define REG_TYPEOF_MEMBER(MEMBER) __typeof__(((RegisterValueU*)0)->MEMBER)
+#define RT(M) REG_TYPEOF_MEMBER(M)
+
+/* Backend macros */
+
+")
+(generate-all-backends)
+(display "
+/* Frontend macros */
 
 ")
 (tabular-macros generated-code longest-frontend)

@@ -21,6 +21,162 @@
  *
  * @}
  */
+ 
+#include <stdint.h>
+
+typedef enum __attribute__((__packed__)) RegisterType {
+    REG_TYPE_UINT16,
+    REG_TYPE_UINT32,
+    REG_TYPE_UINT64,
+    REG_TYPE_SINT16,
+    REG_TYPE_SINT32,
+    REG_TYPE_SINT64,
+    REG_TYPE_FLOAT32,
+    REG_TYPE_FLOAT64,
+    REG_TYPE_INVALID
+} RegisterType;
+
+typedef union RegisterValueU {
+    uint16_t u16;
+    uint32_t u32;
+    uint64_t u64;
+    int16_t s16;
+    int32_t s32;
+    int64_t s64;
+    float f32;
+    double f64;
+} RegisterValueU;
+
+/* Helpers for reg_data compound literals */
+#define REG_PACKED_DATA(...)                                               \
+    (&(const struct __attribute__((__packed__)) { __VA_ARGS__ })
+#define REG_TYPEOF_MEMBER(MEMBER) __typeof__(((RegisterValueU*)0)->MEMBER)
+#define RT(M) REG_TYPEOF_MEMBER(M)
+
+/* Backend macros */
+
+#define MAKE_REGISTER(IDX,ADDR,TYPE,MEMBER,DEFAULT) \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE), \
+              .type = (TYPE), .type_flags = REG_FLAG_VAL_TRIVIAL, \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def;){ DEFAULT }) }
+
+#define MAKE_FAIL_REGISTER(IDX,ADDR,TYPE,MEMBER,DEFAULT) \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE), \
+              .type = (TYPE), .type_flags = REG_FLAG_VAL_FAIL, \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def;){ DEFAULT }) }
+
+#define MAKE_MIN_REGISTER(IDX,ADDR,TYPE,MEMBER,DEFAULT,MIN) \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE), \
+              .type = (TYPE), .type_flags = REG_FLAG_VAL_MIN, \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def; RT(MEMBER) min;){ DEFAULT, MIN }) }
+
+#define MAKE_MAX_REGISTER(IDX,ADDR,TYPE,MEMBER,DEFAULT,MAX) \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE), \
+              .type = (TYPE), .type_flags = REG_FLAG_VAL_MAX, \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def; RT(MEMBER) max;){ DEFAULT, MAX }) }
+
+#define MAKE_RANGE_REGISTER(IDX,ADDR,TYPE,MEMBER,DEFAULT,MIN,MAX) \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE), \
+              .type = (TYPE), .type_flags = REG_FLAG_VAL_RANGE, \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def; RT(MEMBER) min; RT(MEMBER) max;){ DEFAULT, MIN, MAX }) }
+
+#define MAKE_VALIDATOR_REGISTER(IDX,ADDR,TYPE,MEMBER,DEFAULT,FNC) \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE), \
+              .type = (TYPE), .type_flags = REG_FLAG_VAL_CALLBACK, \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def; validatorFunction cb;){ DEFAULT, (FNC) }) }
+
+#define MAKE_REGISTERx(IDX,ADDR,TYPE,MEMBER,DEFAULT,USR) \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE), \
+              .type = (TYPE), .type_flags = REG_FLAG_USER_PTR, \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def; void *user;){ DEFAULT, (USR) }) }
+
+#define MAKE_FAIL_REGISTERx(IDX,ADDR,TYPE,MEMBER,DEFAULT,USR) \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE), \
+              .type = (TYPE), .type_flags = REG_FLAG_VAL_FAIL | REG_FLAG_USER_PTR, \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def; void *user;){ DEFAULT, (USR) }) }
+
+#define MAKE_MIN_REGISTERx(IDX,ADDR,TYPE,MEMBER,DEFAULT,MIN,USR) \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE), \
+              .type = (TYPE), .type_flags = REG_FLAG_VAL_MIN | REG_FLAG_USER_PTR, \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def; RT(MEMBER) min; void *user;){ DEFAULT, MIN, (USR) }) }
+
+#define MAKE_MAX_REGISTERx(IDX,ADDR,TYPE,MEMBER,DEFAULT,MAX,USR) \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE), \
+              .type = (TYPE), .type_flags = REG_FLAG_VAL_MAX | REG_FLAG_USER_PTR, \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def; RT(MEMBER) max; void *user;){ DEFAULT, MAX, (USR) }) }
+
+#define MAKE_RANGE_REGISTERx(IDX,ADDR,TYPE,MEMBER,DEFAULT,MIN,MAX,USR) \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE), \
+              .type = (TYPE), .type_flags = REG_FLAG_VAL_RANGE | REG_FLAG_USER_PTR, \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def; RT(MEMBER) min; RT(MEMBER) max; void *user;){ DEFAULT, MIN, MAX, (USR) }) }
+
+#define MAKE_VALIDATOR_REGISTERx(IDX,ADDR,TYPE,MEMBER,DEFAULT,FNC,USR) \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE), \
+              .type = (TYPE), .type_flags = REG_FLAG_VAL_CALLBACK | REG_FLAG_USER_PTR, \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def; validatorFunction cb; void *user;){ DEFAULT, (FNC), (USR) }) }
+
+#define MAKE_REGISTERf(IDX,ADDR,TYPE,MEMBER,DEFAULT,STRUCT,FIELD) \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE), \
+              .type = (TYPE), .type_flags = REG_FLAG_FIELD_OFFSET, \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def; uint16_t field_offset;){ DEFAULT, offsetof(STRUCT, FIELD) }) }
+
+#define MAKE_FAIL_REGISTERf(IDX,ADDR,TYPE,MEMBER,DEFAULT,STRUCT,FIELD) \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE), \
+              .type = (TYPE), .type_flags = REG_FLAG_VAL_FAIL | REG_FLAG_FIELD_OFFSET, \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def; uint16_t field_offset;){ DEFAULT, offsetof(STRUCT, FIELD) }) }
+
+#define MAKE_MIN_REGISTERf(IDX,ADDR,TYPE,MEMBER,DEFAULT,MIN,STRUCT,FIELD) \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE), \
+              .type = (TYPE), .type_flags = REG_FLAG_VAL_MIN | REG_FLAG_FIELD_OFFSET, \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def; RT(MEMBER) min; uint16_t field_offset;){ DEFAULT, MIN, offsetof(STRUCT, FIELD) }) }
+
+#define MAKE_MAX_REGISTERf(IDX,ADDR,TYPE,MEMBER,DEFAULT,MAX,STRUCT,FIELD) \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE), \
+              .type = (TYPE), .type_flags = REG_FLAG_VAL_MAX | REG_FLAG_FIELD_OFFSET, \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def; RT(MEMBER) max; uint16_t field_offset;){ DEFAULT, MAX, offsetof(STRUCT, FIELD) }) }
+
+#define MAKE_RANGE_REGISTERf(IDX,ADDR,TYPE,MEMBER,DEFAULT,MIN,MAX,STRUCT,FIELD) \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE), \
+              .type = (TYPE), .type_flags = REG_FLAG_VAL_RANGE | REG_FLAG_FIELD_OFFSET, \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def; RT(MEMBER) min; RT(MEMBER) max; uint16_t field_offset;){ DEFAULT, MIN, MAX, offsetof(STRUCT, FIELD) }) }
+
+#define MAKE_VALIDATOR_REGISTERf(IDX,ADDR,TYPE,MEMBER,DEFAULT,FNC,STRUCT,FIELD) \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE), \
+              .type = (TYPE), .type_flags = REG_FLAG_VAL_CALLBACK | REG_FLAG_FIELD_OFFSET, \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def; validatorFunction cb; uint16_t field_offset;){ DEFAULT, (FNC), offsetof(STRUCT, FIELD) }) }
+
+#define MAKE_REGISTERfx(IDX,ADDR,TYPE,MEMBER,DEFAULT,STRUCT,FIELD,USR) \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE), \
+              .type = (TYPE), .type_flags = REG_FLAG_FIELD_OFFSET | REG_FLAG_USER_PTR, \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def; uint16_t field_offset; void *user;){ DEFAULT, offsetof(STRUCT, FIELD), (USR) }) }
+
+#define MAKE_FAIL_REGISTERfx(IDX,ADDR,TYPE,MEMBER,DEFAULT,STRUCT,FIELD,USR) \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE), \
+              .type = (TYPE), .type_flags = REG_FLAG_VAL_FAIL | REG_FLAG_FIELD_OFFSET | REG_FLAG_USER_PTR, \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def; uint16_t field_offset; void *user;){ DEFAULT, offsetof(STRUCT, FIELD), (USR) }) }
+
+#define MAKE_MIN_REGISTERfx(IDX,ADDR,TYPE,MEMBER,DEFAULT,MIN,STRUCT,FIELD,USR) \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE), \
+              .type = (TYPE), .type_flags = REG_FLAG_VAL_MIN | REG_FLAG_FIELD_OFFSET | REG_FLAG_USER_PTR, \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def; RT(MEMBER) min; uint16_t field_offset; void *user;){ DEFAULT, MIN, offsetof(STRUCT, FIELD), (USR) }) }
+
+#define MAKE_MAX_REGISTERfx(IDX,ADDR,TYPE,MEMBER,DEFAULT,MAX,STRUCT,FIELD,USR) \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE), \
+              .type = (TYPE), .type_flags = REG_FLAG_VAL_MAX | REG_FLAG_FIELD_OFFSET | REG_FLAG_USER_PTR, \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def; RT(MEMBER) max; uint16_t field_offset; void *user;){ DEFAULT, MAX, offsetof(STRUCT, FIELD), (USR) }) }
+
+#define MAKE_RANGE_REGISTERfx(IDX,ADDR,TYPE,MEMBER,DEFAULT,MIN,MAX,STRUCT,FIELD,USR) \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE), \
+              .type = (TYPE), .type_flags = REG_FLAG_VAL_RANGE | REG_FLAG_FIELD_OFFSET | REG_FLAG_USER_PTR, \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def; RT(MEMBER) min; RT(MEMBER) max; uint16_t field_offset; void *user;){ DEFAULT, MIN, MAX, offsetof(STRUCT, FIELD), (USR) }) }
+
+#define MAKE_VALIDATOR_REGISTERfx(IDX,ADDR,TYPE,MEMBER,DEFAULT,FNC,STRUCT,FIELD,USR) \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE), \
+              .type = (TYPE), .type_flags = REG_FLAG_VAL_CALLBACK | REG_FLAG_FIELD_OFFSET | REG_FLAG_USER_PTR, \
+              .reg_data = REG_PACKED_DATA(RT(MEMBER) def; validatorFunction cb; uint16_t field_offset; void *user;){ DEFAULT, (FNC), offsetof(STRUCT, FIELD), (USR) }) }
+
+
+/* Frontend macros */
 
 #define REG_U16(I,A,D)                      MAKE_REGISTER(I,A,REG_TYPE_UINT16,u16,D)
 #define REG_U16FAIL(I,A,D)                  MAKE_FAIL_REGISTER(I,A,REG_TYPE_UINT16,u16,D)
