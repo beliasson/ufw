@@ -611,6 +611,7 @@ t_f32_abnormal(void)
 
     float f32_default[] = { NAN };
     regs.entry[0].reg_data = f32_default;
+    regs.entry[0].type_flags = REG_FLAG_VAL_TRIVIAL;
     RegisterInit success = register_init(&regs);
     cmp_code(success.code, ==, REG_INIT_ENTRY_INVALID_DEFAULT,
              "f32 can't default to NAN");
@@ -1160,10 +1161,91 @@ t_bit_operations(void)
        "bit-opts: clear: Bit pattern correct: u64");
 }
 
+struct field_test_struct {
+    uint16_t alpha;
+    uint32_t beta;
+    uint16_t gamma;
+};
+
+static void
+t_field_offset(void)
+{
+    RegisterTable t = {
+        .area = (RegisterArea[]) {
+            MEMORY_AREA(0x0000ul, 0x10ul),
+            REGISTER_AREA_END
+        },
+        .entry = (RegisterEntry[]) {
+            REGf_U16(0, 0x0000ul, 100u, struct field_test_struct, alpha),
+            REGf_U32(1, 0x0001ul, 200u, struct field_test_struct, beta),
+            REGf_U16(2, 0x0003ul, 300u, struct field_test_struct, gamma),
+            REGISTER_ENTRY_END
+        }
+    };
+
+    RegisterInit success = register_init(&t);
+    cmp_code(success.code, ==, REG_INIT_SUCCESS,
+             "field-offset: table initialises");
+
+    ok(reg_entry_get_field_offset(&t.entry[0])
+       == offsetof(struct field_test_struct, alpha),
+       "field-offset: alpha offset correct");
+    ok(reg_entry_get_field_offset(&t.entry[1])
+       == offsetof(struct field_test_struct, beta),
+       "field-offset: beta offset correct");
+    ok(reg_entry_get_field_offset(&t.entry[2])
+       == offsetof(struct field_test_struct, gamma),
+       "field-offset: gamma offset correct");
+
+    ok(reg_entry_get_default(&t.entry[0]).u16 == 100u,
+       "field-offset: alpha default correct");
+    ok(reg_entry_get_default(&t.entry[1]).u32 == 200u,
+       "field-offset: beta default correct");
+    ok(reg_entry_get_default(&t.entry[2]).u16 == 300u,
+       "field-offset: gamma default correct");
+
+    RegisterTable t2 = {
+        .area = (RegisterArea[]) {
+            MEMORY_AREA(0x0000ul, 0x10ul),
+            REGISTER_AREA_END
+        },
+        .entry = (RegisterEntry[]) {
+            REGf_U16RANGE(0, 0x0000ul, 10, 1000, 500u,
+                          struct field_test_struct, alpha),
+            REGISTER_ENTRY_END
+        }
+    };
+
+    success = register_init(&t2);
+    cmp_code(success.code, ==, REG_INIT_SUCCESS,
+             "field-offset-range: table initialises");
+
+    RegisterEntry *er = &t2.entry[0];
+    ok(reg_entry_get_field_offset(er)
+       == offsetof(struct field_test_struct, alpha),
+       "field-offset-range: offset correct");
+    ok(reg_entry_get_min(er).u16 == 10u,
+       "field-offset-range: min correct");
+    ok(reg_entry_get_max(er).u16 == 1000u,
+       "field-offset-range: max correct");
+    ok(reg_entry_get_default(er).u16 == 500u,
+       "field-offset-range: default correct");
+
+    RegisterAccess a = register_set(&t2, 0, RV(UINT16, u16, 500u));
+    cmp_code(a.code, ==, REG_ACCESS_SUCCESS,
+             "field-offset-range: set within range succeeds");
+    a = register_set(&t2, 0, RV(UINT16, u16, 5u));
+    cmp_code(a.code, ==, REG_ACCESS_RANGE,
+             "field-offset-range: set below min fails");
+    a = register_set(&t2, 0, RV(UINT16, u16, 2000u));
+    cmp_code(a.code, ==, REG_ACCESS_RANGE,
+             "field-offset-range: set above max fails");
+}
+
 int
 main(UNUSED int argc, UNUSED char *argv[])
 {
-    plan(3+1+1+4+16+54+(7*18)+15+26+3+3+2+11+6+5+4+27);
+    plan(3+1+1+4+16+54+(7*18)+15+26+3+3+2+11+6+5+4+27+15);
     t_invalid_tables();    /*  3 */
     t_trivial_success();   /*  1 */
     t_trivial_fail();      /*  1 */
@@ -1187,5 +1269,6 @@ main(UNUSED int argc, UNUSED char *argv[])
     t_reg_entry_pointer(); /*  5 */
     t_big_endian();        /*  4 */
     t_bit_operations();    /* 27 */
+    t_field_offset();      /* 15 */
     return EXIT_SUCCESS;
 }
