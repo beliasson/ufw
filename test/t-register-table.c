@@ -225,8 +225,9 @@ t_entry_init_checks(void)
     success = register_init(&r_with_hole);
     cmp_code(success.code, ==, REG_INIT_SUCCESS,
              "Entry completely in memory succeeds");
-    r_with_hole.entry[1].check.type = REGV_TYPE_MIN;
-    r_with_hole.entry[1].check.arg.range.min.u32 = 0x3000ul;
+    static const uint32_t min_reg_data[] = { 0x2342u, 0x3000u };
+    r_with_hole.entry[1].type_flags = REGV_TYPE_MIN;
+    r_with_hole.entry[1].reg_data = min_reg_data;
     success = register_init(&r_with_hole);
     cmp_code(success.code, ==, REG_INIT_ENTRY_INVALID_DEFAULT,
              "Entry default value does not pass inspection");
@@ -433,7 +434,7 @@ t_bfg2000(void)
     static bool                                                         \
     VLD(const RegisterEntry *e, const RegisterValue v)                  \
     {                                                                   \
-        if (e->type != REG_TYPE_##T)                                    \
+        if (e->type != REG_TYPE_##T)                                \
             return false;                                               \
                                                                         \
         if (v.type != REG_TYPE_##T)                                     \
@@ -608,22 +609,24 @@ t_f32_abnormal(void)
         }
     };
 
+    float f32_default[] = { NAN };
+    regs.entry[0].reg_data = f32_default;
     RegisterInit success = register_init(&regs);
     cmp_code(success.code, ==, REG_INIT_ENTRY_INVALID_DEFAULT,
              "f32 can't default to NAN");
-    regs.entry[0].default_value.f32 = -NAN;
+    f32_default[0] = -NAN;
     success = register_init(&regs);
     cmp_code(success.code, ==, REG_INIT_ENTRY_INVALID_DEFAULT,
              "f32 can't default to -NAN");
-    regs.entry[0].default_value.f32 = INFINITY;
+    f32_default[0] = INFINITY;
     success = register_init(&regs);
     cmp_code(success.code, ==, REG_INIT_ENTRY_INVALID_DEFAULT,
              "f32 can't default to INFINITY");
-    regs.entry[0].default_value.f32 = -INFINITY;
+    f32_default[0] = -INFINITY;
     success = register_init(&regs);
     cmp_code(success.code, ==, REG_INIT_ENTRY_INVALID_DEFAULT,
              "f32 can't default to -INFINITY");
-    regs.entry[0].default_value.f32 = 0.;
+    f32_default[0] = 0.f;
     success = register_init(&regs);
     cmp_code(success.code, ==, REG_INIT_SUCCESS, "f32 with zero works");
 

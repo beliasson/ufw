@@ -33,8 +33,7 @@ void register_entry_print(
     void *fh, const char *prefix, const RegisterEntry *e);
 void register_entry_print_value(void *fh, const RegisterEntry *e);
 void register_value_print(void *fh, RegisterValue *v);
-void register_validator_print(
-    void *h, RegisterType type, const RegisterValidator *v);
+void register_validator_print(void *h, const RegisterEntry *e);
 void register_init_print(void *fh, const char *prefix, RegisterInit result);
 char *register_accesscode_to_string(RegisterAccessCode code);
 char *register_initcode_to_string(RegisterInitCode code);

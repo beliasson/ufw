@@ -118,30 +118,30 @@ register_entry_print(void *fh, const char *prefix, const RegisterEntry *e)
               e->name != NULL ? e->name : "<UNNAMED-REGISTER>");
     r_fprintf(fh, "%s    Register Type   : %s\n", prefix,
               register_registertype_to_string(e->type));
-    r_fprintf(fh, "%s    Register Flags  : 0x%08" PRIx32 "\n", prefix,
-              (uint32_t)e->flags);
+    r_fprintf(fh, "%s    Register Flags  : 0x%02x\n", prefix,
+              (unsigned)e->flags);
     r_fprintf(fh, "%s    Register Address: 0x%08" PRIx32 "\n", prefix, e->address);
     r_fprintf(fh, "%s    Default Value   : ", prefix);
     register_entry_print_value(fh, e);
     r_fprintf(fh, "\n%s    Validation Type : ", prefix);
-    register_validator_print(fh, e->type, &e->check);
+    register_validator_print(fh, e);
     r_fprintf(fh, "\n");
 }
 
 void
 register_entry_print_value(void *fh, const RegisterEntry *e)
 {
-    RegisterValue def = { .type = e->type, .value = e->default_value };
+    RegisterValue def = { .type = e->type, .value = reg_entry_get_default(e) };
     register_value_print(fh, &def);
 }
 
 void
-register_validator_print(void *h, RegisterType type, const RegisterValidator *v)
+register_validator_print(void *h, const RegisterEntry *e)
 {
     RegisterValue value;
-    value.type = type;
+    value.type = e->type;
 
-    switch (v->type) {
+    switch (reg_entry_get_validator_type(e)) {
     case REGV_TYPE_TRIVIAL:
         r_fprintf(h, "<trivial>");
         break;
@@ -150,22 +150,22 @@ register_validator_print(void *h, RegisterType type, const RegisterValidator *v)
         break;
     case REGV_TYPE_MIN:
         r_fprintf(h, "<min: ");
-        value.value = v->arg.min;
+        value.value = reg_entry_get_min(e);
         register_value_print(h, &value);
         r_fprintf(h, ">");
         break;
     case REGV_TYPE_MAX:
         r_fprintf(h, "<max: ");
-        value.value = v->arg.max;
+        value.value = reg_entry_get_max(e);
         register_value_print(h, &value);
         r_fprintf(h, ">");
         break;
     case REGV_TYPE_RANGE:
         r_fprintf(h, "<range: ");
-        value.value = v->arg.range.min;
+        value.value = reg_entry_get_min(e);
         register_value_print(h, &value);
         r_fprintf(h, ", ");
-        value.value = v->arg.range.max;
+        value.value = reg_entry_get_max(e);
         register_value_print(h, &value);
         r_fprintf(h, ">");
         break;
@@ -346,18 +346,13 @@ register_registertype_to_string(RegisterType type)
 char *
 register_validatortype_to_string(RegisterValidatorType type)
 {
-    if (type > REGV_TYPE_MAXIDX) {
-        return "<INVALID-VALIDATOR-TYPE>";
+    switch (type) {
+    case REGV_TYPE_TRIVIAL:  return "REGV_TYPE_TRIVIAL";
+    case REGV_TYPE_FAIL:     return "REGV_TYPE_FAIL";
+    case REGV_TYPE_MIN:      return "REGV_TYPE_MIN";
+    case REGV_TYPE_MAX:      return "REGV_TYPE_MAX";
+    case REGV_TYPE_RANGE:    return "REGV_TYPE_RANGE";
+    case REGV_TYPE_CALLBACK: return "REGV_TYPE_CALLBACK";
+    default:                 return "<INVALID-VALIDATOR-TYPE>";
     }
-
-    static char *map[] = {
-        IDX2STR(REGV_TYPE_TRIVIAL),
-        IDX2STR(REGV_TYPE_FAIL),
-        IDX2STR(REGV_TYPE_MIN),
-        IDX2STR(REGV_TYPE_MAX),
-        IDX2STR(REGV_TYPE_RANGE),
-        IDX2STR(REGV_TYPE_CALLBACK)
-    };
-
-    return map[type];
 }

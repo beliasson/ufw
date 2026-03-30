@@ -416,7 +416,7 @@ rv_check_min_value(const RegisterValueU limit, const RegisterValue v)
 static inline bool
 rv_check_min(RegisterEntry *e, const RegisterValue v)
 {
-    return rv_check_min_value(e->check.arg.min, v);
+    return rv_check_min_value(reg_entry_get_min(e), v);
 }
 
 static inline bool
@@ -449,20 +449,20 @@ rv_check_max_value(const RegisterValueU limit, const RegisterValue v)
 static inline bool
 rv_check_max(RegisterEntry *e, const RegisterValue v)
 {
-    return rv_check_max_value(e->check.arg.max, v);
+    return rv_check_max_value(reg_entry_get_max(e), v);
 }
 
 static inline bool
 rv_check_range(RegisterEntry *e, const RegisterValue v)
 {
-    return (rv_check_min_value(e->check.arg.range.min, v) &&
-            rv_check_max_value(e->check.arg.range.max, v));
+    return (rv_check_min_value(reg_entry_get_min(e), v) &&
+            rv_check_max_value(reg_entry_get_max(e), v));
 }
 
 static inline bool
 rv_check_cb(RegisterEntry *e, const RegisterValue v)
 {
-    return e->check.arg.cb(e, v);
+    return reg_entry_get_cb(e)(e, v);
 }
 
 static bool
@@ -472,7 +472,7 @@ rv_validate(RegisterTable *t, RegisterEntry *e, const RegisterValue v)
         return false;
     }
 
-    switch (e->check.type) {
+    switch (reg_entry_get_validator_type(e)) {
     case REGV_TYPE_TRIVIAL:
         return true;
     case REGV_TYPE_FAIL:
@@ -537,7 +537,7 @@ static RegisterAccess
 reg_entry_load_default(RegisterTable *t, RegisterHandle reg)
 {
     RegisterEntry *e = t->entry + reg;
-    const RegisterValue def = { .value = e->default_value,
+    const RegisterValue def = { .value = reg_entry_get_default(e),
                                 .type = e->type };
     return register_set(t, reg, def);
 }
@@ -1015,7 +1015,7 @@ register_init(RegisterTable *t) /* NOLINT */
             RegisterAccess access;
             RegisterValue def;
             /* Load default value into register table */
-            def.value = e->default_value;
+            def.value = reg_entry_get_default(e);
             def.type = e->type;
             access = register_set(t, i, def);
 
@@ -1387,7 +1387,7 @@ register_default(RegisterTable *t, RegisterHandle idx, RegisterValue *v)
 
     e = &t->entry[idx];
     v->type = e->type;
-    v->value = e->default_value;
+    v->value = reg_entry_get_default(e);
 
     return rv;
 }

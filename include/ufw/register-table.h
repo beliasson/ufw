@@ -20,9 +20,11 @@
  * @}
  */
 
+#include <assert.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include <ufw/bit-operations.h>
 
@@ -104,7 +106,7 @@ typedef RegisterAccess(*registerRead)(
 typedef RegisterAccess(*registerWrite)(
     RegisterArea*, const RegisterAtom*, RegisterOffset, RegisterOffset);
 
-typedef enum RegisterType {
+typedef enum __attribute__((__packed__)) RegisterType {
     REG_TYPE_UINT16,
     REG_TYPE_UINT32,
     REG_TYPE_UINT64,
@@ -137,51 +139,41 @@ typedef struct RegisterSerDes {
     registerDes des;
 } RegisterSerDes;
 
-typedef enum RegisterValidatorType {
-    REGV_TYPE_TRIVIAL = 0,
-    REGV_TYPE_FAIL,
-    REGV_TYPE_MIN,
-    REGV_TYPE_MAX,
-    REGV_TYPE_RANGE,
-    REGV_TYPE_CALLBACK
+typedef enum __attribute__((__packed__)) RegisterValidatorType {
+    REGV_TYPE_TRIVIAL  = 0,
+    REGV_TYPE_FAIL     = (1U << 0U),
+    REGV_TYPE_MIN      = (1U << 1U),
+    REGV_TYPE_MAX      = (1U << 2U),
+    REGV_TYPE_RANGE    = REGV_TYPE_MIN | REGV_TYPE_MAX,
+    REGV_TYPE_CALLBACK = (1U << 3U),
 } RegisterValidatorType;
 
-typedef struct RegisterValidator {
-    RegisterValidatorType type;
-    union {
-        RegisterValueU min;
-        RegisterValueU max;
-        struct {
-            RegisterValueU min;
-            RegisterValueU max;
-        } range;
-        validatorFunction cb;
-    } arg;
-} RegisterValidator;
-
-#define REGV_INIT { .type = REGV_TYPE_TRIVIAL }
+typedef struct RegisterCallbackData {
+    RegisterValueU default_value;
+    validatorFunction cb;
+} RegisterCallbackData;
 
 typedef enum RegisterEntryFlags {
     REG_EF_TOUCHED = (1U << 0U)
 } RegisterEntryFlags;
 
 struct RegisterEntry {
-    RegisterType type;
-    RegisterValueU default_value;
     RegisterAddress address;
     RegisterArea *area;
     RegisterOffset offset;
-    RegisterValidator check;
+    const void *reg_data;
     char *name;
-    uint16_t flags;
     void *user;
+    RegisterType type;
+    uint8_t type_flags;
+    uint8_t flags;
 };
 
-#define REGISTER_ENTRY_END                              \
-    { .type = REG_TYPE_INVALID, .default_value.u16 = 0, \
-      .address = 0, .area = NULL, .offset = 0,          \
-      .check.type = REGV_TYPE_TRIVIAL, .name = NULL,    \
-      .flags = 0, .user = NULL }
+#define REGISTER_ENTRY_END                                  \
+    { .address = 0, .area = NULL, .offset = 0,              \
+      .reg_data = NULL, .name = NULL, .user = NULL,         \
+      .type = REG_TYPE_INVALID, .type_flags = 0,            \
+      .flags = 0 }
 
 typedef enum RegisterAreaFlags {
     REG_AF_READABLE      = (1U << 0U),
@@ -262,52 +254,52 @@ typedef int(*registerCallback)(RegisterTable*, RegisterHandle, void*);
 /* Entry Macros */
 
 #ifdef REGISTER_TABLE_WITH_NAMES
-#define REGCOMMON(IDX,ADDR,TYPE,MEMBER,DEFAULT) \
-    .type = TYPE,                               \
-    .default_value.MEMBER = DEFAULT,            \
-    .address = ADDR,                            \
+#define REGCOMMON(IDX,ADDR,TYPE) \
+    .address = (ADDR),           \
     .name = #IDX
 #else
-#define REGCOMMON(IDX,ADDR,TYPE,MEMBER,DEFAULT) \
-    .type = (TYPE),                             \
-    .default_value.MEMBER = (DEFAULT),          \
-    .address = (ADDR),                          \
+#define REGCOMMON(IDX,ADDR,TYPE) \
+    .address = (ADDR),           \
     .name = NULL
 #endif
 
-#define MAKE_REGISTERx(IDX,ADDR,TYPE,MEMBER,DEFAULT,USR)        \
-    [IDX] = { REGCOMMON(IDX,ADDR,TYPE,MEMBER,DEFAULT),          \
-              .check.type = REGV_TYPE_TRIVIAL,                  \
+/* Helper: extract the concrete C type from a RegisterValueU member name */
+#define REG_TYPEOF_MEMBER(MEMBER) __typeof__(((RegisterValueU*)0)->MEMBER)
+
+#define MAKE_REGISTERx(IDX,ADDR,TYPE,MEMBER,DEFAULT,USR)                    \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE),                                     \
+              .type = (TYPE), .type_flags = REGV_TYPE_TRIVIAL,              \
+              .reg_data = ((const REG_TYPEOF_MEMBER(MEMBER)[]){ DEFAULT }),\
               .user = (USR) }
 
-#define MAKE_FAIL_REGISTERx(IDX,ADDR,TYPE,MEMBER,DEFAULT,USR)   \
-    [IDX] = { REGCOMMON(IDX,ADDR,TYPE,MEMBER,DEFAULT),          \
-              .check.type = REGV_TYPE_FAIL,                     \
+#define MAKE_FAIL_REGISTERx(IDX,ADDR,TYPE,MEMBER,DEFAULT,USR)              \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE),                                    \
+              .type = (TYPE), .type_flags = REGV_TYPE_FAIL,                \
+              .reg_data = ((const REG_TYPEOF_MEMBER(MEMBER)[]){ DEFAULT }),\
               .user = (USR) }
 
-#define MAKE_MIN_REGISTERx(IDX,ADDR,TYPE,MEMBER,DEFAULT,MIN,USR)        \
-    [IDX] = { REGCOMMON(IDX,ADDR,TYPE,MEMBER,DEFAULT),                  \
-              .check.type = REGV_TYPE_MIN,                              \
-              .check.arg.min.MEMBER = (MIN),                            \
+#define MAKE_MIN_REGISTERx(IDX,ADDR,TYPE,MEMBER,DEFAULT,MIN,USR)           \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE),                                    \
+              .type = (TYPE), .type_flags = REGV_TYPE_MIN,                 \
+              .reg_data = ((const REG_TYPEOF_MEMBER(MEMBER)[]){ DEFAULT, MIN }),\
               .user = (USR) }
 
-#define MAKE_MAX_REGISTERx(IDX,ADDR,TYPE,MEMBER,DEFAULT,MAX, USR)   \
-    [IDX] = { REGCOMMON(IDX,ADDR,TYPE,MEMBER,DEFAULT),              \
-              .check.type = REGV_TYPE_MAX,                          \
-              .check.arg.max.MEMBER = (MAX),                        \
+#define MAKE_MAX_REGISTERx(IDX,ADDR,TYPE,MEMBER,DEFAULT,MAX,USR)           \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE),                                    \
+              .type = (TYPE), .type_flags = REGV_TYPE_MAX,                 \
+              .reg_data = ((const REG_TYPEOF_MEMBER(MEMBER)[]){ DEFAULT, MAX }),\
               .user = (USR) }
 
-#define MAKE_RANGE_REGISTERx(IDX,ADDR,TYPE,MEMBER,DEFAULT,MIN,MAX,USR)  \
-    [IDX] = { REGCOMMON(IDX,ADDR,TYPE,MEMBER,DEFAULT),                  \
-              .check.type = REGV_TYPE_RANGE,                            \
-              .check.arg.range.min.MEMBER = (MIN),                      \
-              .check.arg.range.max.MEMBER = (MAX),                      \
+#define MAKE_RANGE_REGISTERx(IDX,ADDR,TYPE,MEMBER,DEFAULT,MIN,MAX,USR)     \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE),                                    \
+              .type = (TYPE), .type_flags = REGV_TYPE_RANGE,               \
+              .reg_data = ((const REG_TYPEOF_MEMBER(MEMBER)[]){ DEFAULT, MIN, MAX }),\
               .user = (USR) }
 
-#define MAKE_VALIDATOR_REGISTERx(IDX,ADDR,TYPE,MEMBER,DEFAULT,FNC,USR)  \
-    [IDX] = { REGCOMMON(IDX,ADDR,TYPE,MEMBER,DEFAULT),                  \
-              .check.type = REGV_TYPE_CALLBACK,                         \
-              .check.arg.cb = (FNC),                                    \
+#define MAKE_VALIDATOR_REGISTERx(IDX,ADDR,TYPE,MEMBER,DEFAULT,FNC,USR)     \
+    [IDX] = { REGCOMMON(IDX,ADDR,TYPE),                                    \
+              .type = (TYPE), .type_flags = REGV_TYPE_CALLBACK,            \
+              .reg_data = (&(const RegisterCallbackData){ .cb = (FNC), .default_value.MEMBER = (DEFAULT) }),\
               .user = (USR) }
 
 #define MAKE_REGISTER(IDX,ADDR,TYPE,MEMBER,DEFAULT)     \
@@ -495,6 +487,64 @@ RegisterAccess register_compare(
 RegisterAccess register_foreach_in(RegisterTable *t, RegisterAddress addr,
                                    RegisterOffset off, registerCallback f,
                                    void *arg);
+
+/* Size lookup in RegisterAtom units */
+extern const size_t rds_size[];
+
+/* reg_data accessor helpers */
+
+static inline RegisterValidatorType
+reg_entry_get_validator_type(const RegisterEntry *e)
+{
+    return e->type_flags;
+}
+
+static inline RegisterValueU
+reg_entry_get_default(const RegisterEntry *e)
+{
+    RegisterValueU v = {0};
+    if (e->reg_data != NULL) {
+        size_t sz = rds_size[e->type] * sizeof(RegisterAtom);
+        if (e->type_flags & REGV_TYPE_CALLBACK) {
+            v = ((const RegisterCallbackData *)e->reg_data)->default_value;
+        } else {
+            memcpy(&v, e->reg_data, sz);
+        }
+    }
+    return v;
+}
+
+static inline RegisterValueU
+reg_entry_get_min(const RegisterEntry *e)
+{
+    assert(e->type_flags & REGV_TYPE_MIN);
+    RegisterValueU v = {0};
+    size_t sz = rds_size[e->type] * sizeof(RegisterAtom);
+    memcpy(&v, (const uint8_t *)e->reg_data + sz, sz);
+    return v;
+}
+
+static inline RegisterValueU
+reg_entry_get_max(const RegisterEntry *e)
+{
+    assert(e->type_flags & REGV_TYPE_MAX);
+    RegisterValueU v = {0};
+    size_t sz = rds_size[e->type] * sizeof(RegisterAtom);
+    /* max after min if both present: {default, [min,] max} */
+    size_t offset = (e->type_flags & REGV_TYPE_MIN) ? 2 * sz : sz;
+    memcpy(&v, (const uint8_t *)e->reg_data + offset, sz);
+    return v;
+}
+
+static inline validatorFunction
+reg_entry_get_cb(const RegisterEntry *e)
+{
+    assert(e->type_flags & REGV_TYPE_CALLBACK);
+    assert(e->reg_data != NULL);
+    return ((const RegisterCallbackData *)e->reg_data)->cb;
+}
+
+/* Existing public inline helpers */
 
 static inline RegisterAddress
 register_address(RegisterTable *t, RegisterHandle reg)
